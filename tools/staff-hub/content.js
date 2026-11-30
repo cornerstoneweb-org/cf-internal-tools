@@ -32,7 +32,7 @@ const HANDBOOK_PDF = "https://cornerstoneweb-my.sharepoint.com/:b:/g/personal/ry
 export const CONTENT = {
   tagline: "Everything staff need, in one place.",
 
-  // HR dates. Source: HR's 2026 Pay Day Notice and 2026 Holidays PDFs.
+  // HR dates. Source: HR's 2026 Pay Day Notice and 2026/2027 Holidays PDFs.
   // Public-safe (no pay amounts, nothing personal). Add next year's rows
   // below when HR publishes them; past dates drop off the "next" line on
   // their own. Dates are YYYY-MM-DD.
@@ -61,6 +61,13 @@ export const CONTENT = {
     ["2026-09-07", "Labor Day"], ["2026-11-26", "Thanksgiving Day"],
     ["2026-11-27", "Day after Thanksgiving"], ["2026-12-25", "Christmas Day"],
     ["2026-12-28", "Day after Christmas"],
+    // 2027. Source: HR's 2027 Holidays list.
+    ["2027-01-01", "New Year's Day"], ["2027-01-18", "Martin Luther King Jr. Day"],
+    ["2027-02-15", "Presidents' Day"], ["2027-05-31", "Memorial Day"],
+    ["2027-06-18", "Juneteenth"], ["2027-07-05", "Independence Day (observed)"],
+    ["2027-09-06", "Labor Day"], ["2027-11-25", "Thanksgiving Day"],
+    ["2027-11-26", "Day after Thanksgiving"], ["2027-12-27", "Christmas Day (observed)"],
+    ["2027-12-28", "Day after Christmas"],
   ],
   // Labor law notices. Government postings, public by law, so they live in
   // the site files: shared/assets/docs/labor-law/. To update one, replace the
@@ -86,7 +93,11 @@ export const CONTENT = {
   ],
   hrDocs: {
     payDatesPdf: "../../shared/assets/docs/hr/2026-Pay-Dates.pdf",
-    holidaysPdf: "../../shared/assets/docs/hr/2026-Holidays.pdf",
+    // One button per year on the Holidays page.
+    holidaysPdf: [
+      { label: "2026 PDF", url: "../../shared/assets/docs/hr/2026-Holidays.pdf" },
+      { label: "2027 PDF", url: "../../shared/assets/docs/hr/2027-Holidays.pdf" },
+    ],
     handbookPdf: HANDBOOK_PDF,
   },
 
@@ -277,16 +288,15 @@ export const CONTENT = {
       reviewEvery: 6,
       cards: [
         {
-          title: "Open Enrollment",
-          body: "Choose your benefits in Employee Navigator, our new benefits provider. Due Friday, Nov 6. Your elections only count once you sign at the end.",
+          title: "Employee Navigator",
+          body: "Our benefits portal. See your medical, dental and vision coverage, check who is covered, and make changes after a life event. Questions? Contact HR.",
           owner: "Bou",
-          reviewed: "2026-11-02",
+          reviewed: "2026-11-30",
           reviewEvery: 12,
           links: [
             { label: "Log in to Employee Navigator", url: "https://www.employeenavigator.com/benefits/Account/Login" },
-            { label: "Enrollment guide (8 steps, PDF)", url: "../../shared/assets/docs/hr/Employee-Navigator-Enrollment-Guide.pdf", download: true },
           ],
-          search: "open enrollment benefits insurance medical dental vision employee navigator",
+          search: "employee navigator benefits portal insurance medical dental vision open enrollment",
         },
         {
           title: "Staff Roster",
@@ -310,14 +320,15 @@ export const CONTENT = {
         },
         {
           title: "Holidays",
-          body: "When the offices are closed in 2026.",
+          body: "When the offices are closed.",
           dynamic: "nextHoliday",
           owner: "Bou",
           reviewed: "2026-09-22",
           reviewEvery: 12,
           links: [
             { label: "See all holidays", url: "#/holidays" },
-            { label: "Download PDF", url: "../../shared/assets/docs/hr/2026-Holidays.pdf", download: true },
+            { label: "Download 2026 PDF", url: "../../shared/assets/docs/hr/2026-Holidays.pdf", download: true },
+            { label: "Download 2027 PDF", url: "../../shared/assets/docs/hr/2027-Holidays.pdf", download: true },
           ],
         },
         {
