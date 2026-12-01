@@ -1,1 +1,9 @@
-/* IT Request only. Anything more than one tool needs belongs in shared/css/. */
+/* IT Requests reuses the Facilities styles (tools/facilities/styles.css, all
+   fx- classes). It draws inside .it-root instead of .fx-root so the two tools'
+   event handlers stay apart, so it needs the same priority colors here. */
+.it-root { --fx-urgent: #D9480F; --fx-high: var(--orange); --fx-normal: var(--teal); --fx-low: #A1A1A6; }
+
+/* "Central Services" stays on one line in the by-area panel (Ryan, Dec 1). */
+.it-root .fx-bar { grid-template-columns: 132px 1fr 24px; }
+.it-root .fx-bar-k { white-space: nowrap; }
+@media (max-width: 620px) { .it-root .fx-bar { grid-template-columns: 128px 1fr 24px; } }
