@@ -370,6 +370,20 @@ function campusIncome(rows, d) {
       <span class="bg-num" data-k="${esc(L.campusYear)}">${esc(money(f.annual))}</span>`;
   const soFar = (f) => f.partial === null ? "" : `<small>${esc(L.campusPartial(months[full].label, money(f.partial)))}</small>`;
 
+  // One campus (Ryan, Dec 1): tapping a line shows its closed months, one row
+  // each, instead of repeating the campus name.
+  const mShort = new Intl.DateTimeFormat("en-US", { month: "short" });
+  const mLong = new Intl.DateTimeFormat("en-US", { month: "long" });
+  const monthTable = (list) => `<div class="bg-c-sub"><table class="bg-c-months">
+      <thead><tr><th scope="col">${esc(L.campusMonth)}</th><th scope="col">${esc(L.campusReceivedShort)}</th>
+        <th scope="col">${esc(L.campusPlanned)}</th><th scope="col">${esc(L.campusDiff)}</th></tr></thead>
+      <tbody>${months.slice(0, full).map((m) => {
+        const got = sum(list, (r) => Number(r.received[m.i] ?? 0));
+        const plan = sum(list, (r) => Number(r.monthly[m.i] ?? 0));
+        return `<tr><th scope="row">${esc(mShort.format(m.date))}</th><td>${esc(money(got))}</td><td>${esc(money(plan))}</td><td>${diffText(got - plan)}</td></tr>`;
+      }).join("")}</tbody></table>
+      ${full < 12 ? `<p class="bg-c-later">${esc(full ? L.campusLater(mLong.format(months[full].date)) : L.campusNoneClosed)}</p>` : ""}</div>`;
+
   const accounts = [...new Map(rows.map((r) => [r.account_code, r.account_name])).entries()];
   return `<section class="dcard"><div class="dcard-h"><h2>${esc(L.campusHeading)}</h2></div>
     <div class="bg-c-cols" aria-hidden="true"><span></span><span>${esc(recvLabel)}</span><span>${esc(L.campusPlanned)}</span>
@@ -382,13 +396,13 @@ function campusIncome(rows, d) {
         <summary class="bg-c-row">
           <span class="bg-c-name"><b>${esc(name)}</b>${bar(f)}${soFar(f)}</span>${nums(f)}
         </summary>
-        <div class="bg-c-sub">${list.map((r) => {
+        ${new Set(list.map((r) => r.location_code)).size === 1 ? monthTable(list) : `<div class="bg-c-sub">${list.map((r) => {
           const c = figures([r]);
           return `<div class="bg-c-row">
             <span class="bg-c-name"><b>${esc(r.location_name)}</b>${bar(c)}${soFar(c)}</span>${nums(c)}
             ${r.note ? `<p class="bg-note">${esc(r.note)}</p>` : ""}
           </div>`;
-        }).join("")}</div>
+        }).join("")}</div>`}
       </details>`;
     }).join("")}
     <p class="bg-hint">${esc(L.campusNote)}</p>
@@ -558,10 +572,26 @@ function overview(allBudgets, access, d, email, campus, churchWide = false, admi
         ${includes ? `<small class="bg-big-inc">${esc(includes)}</small>` : ""}
       </div>`;
   };
+  // Ryan and Chris (Dec 1): "Spent so far" covers everything they see, split
+  // into four buckets under the big bar. Area operating = the campus cards
+  // below; Central operating = Central Services and Online. Payroll and
+  // occupancy aren't in Finance's export yet, so they say so.
+  const pRest = progressFor(restricted.map((b) => b.budget_id), d);
+  const pSum = { spent: pAll.spent + pRest.spent, planned: pAll.planned + pRest.planned, budget: pAll.budget + pRest.budget, label: pAll.label };
+  const bucket = (name, p) => p && p.budget > 0
+    ? labeledBar(name, p.spent, p.planned, p.budget, spendLine(p), true)
+    : `<div class="bg-lbar"><span class="bg-lbar-k">${esc(name)}</span><small class="bg-lbar-none">${esc(L.bucketNotLoaded)}</small></div>`;
+  const buckets = `<div class="bg-buckets">
+      ${bucket(L.buckets.area, pAll)}
+      ${bucket(L.buckets.central, pRest)}
+      ${L.bucketsPending ? bucket(L.buckets.payroll, null) + bucket(L.buckets.occupancy, null) : ""}
+    </div>`;
   const top = many && counted.length ? `<section class="dcard bg-summary"><div class="dcard-h"><h2>${esc(L.allCornerstone)}</h2></div>
       <div class="bg-bigs">
         ${campus.length ? big(L.giving, give.got, give.plan, give.annual, true, L.bigGiveNote(give.label, money(give.annual)), "", give.tick) : ""}
-        ${big(L.spending, pAll.spent, pAll.planned, pAll.budget, false, L.bigSpendNote(pAll.label, money(pAll.budget)), L.spendIncludes, pAll.label)}
+        ${churchWide
+          ? `<div>${big(L.spending, pSum.spent, pSum.planned, pSum.budget, false, L.bigSpendNote(pSum.label, money(pSum.budget)), "", pSum.label)}${buckets}</div>`
+          : big(L.spending, pAll.spent, pAll.planned, pAll.budget, false, L.bigSpendNote(pAll.label, money(pAll.budget)), L.spendIncludes, pAll.label)}
       </div></section>`
     : counted.length ? `<section class="dcard bg-summary"><div class="dcard-h"><h2>${esc(many ? L.allCampuses : L.myMinistries)}</h2></div>
       <div class="bg-stats">
