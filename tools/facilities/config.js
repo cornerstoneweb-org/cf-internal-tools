@@ -87,6 +87,9 @@ export const CONFIG = {
     tabQueue: "Queue",
     tabApprovals: "Approvals",
     newRequest: "New request",
+    newShort: "New",
+    filtersBtn: "Filters",
+    phoneSummary: (open, urgent, old) => `${open} open · ${urgent} urgent · ${old} over 7 days`,
 
     mineEmpty: "You haven't sent any facilities requests yet.",
     mineNoneOpen: "Nothing open right now. Finished requests are under Completed.",
@@ -224,6 +227,7 @@ export const CONFIG = {
     approvalApproved: (amt) => `Approved by Ryan${amt ? ` · ${amt}` : ""}`,
     approvalDeclined: "Declined by Ryan",
     teamsTag: "Teams",
+    viewAsNoSave: "You can't save changes while viewing as someone else.",
     back: "Back",
   },
 };
