@@ -31,7 +31,11 @@ async function rows(table) {
   const supabase = await getClient();
   const all = [];
   for (let from = 0; ; from += 1000) {
-    const { data, error } = await supabase.from(table).select("*").order(KEYS[table].by).range(from, from + 999);
+    // Sort by the display column, then the primary key, so paging never
+    // skips or repeats a row.
+    let q = supabase.from(table).select("*");
+    for (const col of [].concat(KEYS[table].by)) q = q.order(col);
+    const { data, error } = await q.range(from, from + 999);
     if (error) throw error;
     all.push(...data);
     if (data.length < 1000) return all;
@@ -41,6 +45,13 @@ const KEYS = {
   budget_load: { by: "through_date" }, budgets: { by: "budget_id" }, budget_access: { by: "budget_id" },
   budget_lines: { by: "id" }, budget_transactions: { by: "id" }, budget_notes: { by: "id" },
   budget_campus_income: { by: "account_code" },
+  // Payroll and occupancy (Dec 1): the database shows these to Ryan and Chris
+  // only; everyone else gets no rows.
+  budget_fixed_costs: { by: ["category", "bucket", "location_code"] },
+  // Rental income by renter (Dec 3): same people as that campus's income.
+  budget_rental_detail: { by: ["renter", "location_code", "month"] },
+  // Interest, investment and asset-sale income (Dec 3): Ryan and Chris only.
+  budget_other_income: { by: "account_code" },
 };
 
 // Demo mode (Nov 10): the preview site and localhost never show real money.
@@ -55,8 +66,8 @@ export const DEMO = PREVIEW_HOSTS.includes(location.hostname);
 let cache = null;   // one fetch per page load; a new file means a refresh
 function load() {
   const skip = DEMO ? ["budget_transactions", "budget_notes"] : [];
-  cache ??= Promise.all(Object.keys(KEYS).map((t) => skip.includes(t) ? [] : rows(t))).then(([load, budgets, access, lines, txns, notes, campus]) => {
-    const d = { load: load[0] ?? null, budgets, access, lines, txns, notes, campus };
+  cache ??= Promise.all(Object.keys(KEYS).map((t) => skip.includes(t) ? [] : rows(t))).then(([load, budgets, access, lines, txns, notes, campus, fixed, rental, other]) => {
+    const d = { load: load[0] ?? null, budgets, access, lines, txns, notes, campus, fixed, rental, other };
     return DEMO && d.load ? demoData(d) : d;
   });
   cache.catch(() => { cache = null; });
@@ -113,7 +124,28 @@ function demoData(d) {
     const received = monthly.map((v, m) => m < n ? Math.round(v * pick([0.85, 0.9, 0.95, 1, 1.05, 1.1], `${key}|${m}`) / 1000) * 1000 : 0);
     return { ...r, annual, monthly, received, note: null };
   });
-  return { ...d, lines, txns, notes: [], campus };
+  const fixed = (d.fixed ?? []).map((r) => {
+    const annual = !Number(r.annual) ? 0 : r.bucket === "payroll" ? 2400000 : pick([12000, 24000, 48000, 96000], `${r.location_code}|${r.category}`);
+    const monthly = Array(12).fill(annual / 12);
+    const actual = monthly.map((v, m) => m < n ? Math.round((annual ? v : 1000) * pick([0.85, 0.95, 1, 1.05, 1.1], `${r.category}|${m}`) / 100) * 100 : 0);
+    return { ...r, annual, monthly, actual, note: null };
+  });
+  // Renters keep their names, but each month's amounts are scaled to the fake
+  // campus rental total for that month, so the detail still adds up.
+  const rental = (d.rental ?? []).map((r) => {
+    const i = months.findIndex((m) => m.key === r.month);
+    const real = sum(d.rental.filter((x) => x.location_code === r.location_code && x.month === r.month), (x) => x.received);
+    const fake = campus.find((c) => c.location_code === r.location_code && c.account_code === "4500")?.received[i] ?? 0;
+    const k = real ? fake / real : 0;
+    const round = (v) => v == null ? null : Math.round(Number(v) * k / 25) * 25;
+    return { ...r, expected: round(r.expected), received: round(r.received), note: null };
+  });
+  const other = (d.other ?? []).map((r) => {
+    const annual = Number(r.annual) ? 60000 : 0;
+    const actual = Array(12).fill(0).map((_, m) => m < n ? pick([400, 500, 600], `${r.account_code}|${m}`) : 0);
+    return { ...r, annual, monthly: Array(12).fill(annual / 12), actual, note: null };
+  });
+  return { ...d, lines, txns, notes: [], campus, fixed, rental, other };
 }
 
 /* ---------- sample budgets for anyone (demo only) ---------- */
@@ -196,6 +228,21 @@ function withSample(d, email, person, extra = false) {
 function monthsIn(about) {
   const a = dateOf(about.period_start), b = dateOf(about.through_date);
   return (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth() + 1;
+}
+// The books-closed date: the earlier of the load's through_date and Finance's
+// booksClosedThrough (config.js). Without the setting, through_date is used.
+// ISO dates, so comparing the strings is enough.
+function closedDate(about) {
+  const c = L.booksClosedThrough;
+  return c && c < about.through_date ? c : about.through_date;
+}
+// How many whole fiscal months are closed (Sep = 1). A closed date that isn't
+// a month's last day leaves that month out.
+function closedMonths(about) {
+  const through_date = closedDate(about);
+  const c = dateOf(through_date);
+  const ended = new Date(c.getFullYear(), c.getMonth(), c.getDate() + 1).getDate() === 1;
+  return Math.max(0, Math.min(monthsIn({ ...about, through_date }) - (ended ? 0 : 1), 12));
 }
 // The twelve fiscal months, Sep to Aug.
 function monthsList(about) {
@@ -311,9 +358,7 @@ function progressBar({ budget, spent, planned, label }) {
 // Giving for a set of campus income rows, compared through the last full
 // month (same rule as the Campus income card).
 function givingFor(rows, d) {
-  const through = dateOf(d.load.through_date);
-  const monthEnded = new Date(through.getFullYear(), through.getMonth(), through.getDate() + 1).getDate() === 1;
-  const full = monthsIn(d.load) - (monthEnded ? 0 : 1);
+  const full = closedMonths(d.load);
   const months = monthsList(d.load);
   return {
     got: sum(rows, (r) => r.received.slice(0, full).reduce((t, v) => t + Number(v), 0)),
@@ -335,11 +380,50 @@ function labeledBar(kind, actual, plan, year, line, overBad) {
       <small>${esc(line)}</small></div>`;
 }
 
+// Gap between received and plan, green ahead and orange behind.
+const diffText = (n) => {
+  const cls = Math.round(n) === 0 ? "" : n > 0 ? "is-ahead" : "is-behind";
+  return `<span class="bg-diff ${cls}">${n > 0 ? "+" : n < 0 ? "−" : ""}${esc(money(Math.abs(n)))}</span>`;
+};
+
+// Rental income by renter (Ryan, Dec 3): expected against billed for the
+// closed months, so an area pastor can see who was billed short or late.
+// Also shown under each place in Ryan and Chris's scoreboard (Dec 7).
+function renterTable(loc, d) {
+  const months = monthsList(d.load);
+  const mShort = new Intl.DateTimeFormat("en-US", { month: "short" });
+  const closed = new Set(months.slice(0, closedMonths(d.load)).map((m) => m.key));
+  const list = (d.rental ?? []).filter((r) => r.location_code === loc && closed.has(r.month));
+  if (!list.length) return "";
+  const by = new Map();
+  for (const r of list) {
+    const x = by.get(r.renter) ?? { exp: 0, got: 0, unknown: false, notes: new Set() };
+    if (r.expected == null) x.unknown = true; else x.exp += Number(r.expected);
+    x.got += Number(r.received);
+    if (r.note) x.notes.add(r.note);
+    by.set(r.renter, x);
+  }
+  const span = [...closed].filter((k) => list.some((r) => r.month === k))
+    .map((k) => mShort.format(months.find((m) => m.key === k).date));
+  return `<div class="bg-c-sub bg-rent"><p class="bg-rent-h">${esc(L.rentHeading(span.join(span.length > 2 ? ", " : " and ")))}</p>
+    <table class="bg-c-months">
+    <thead><tr><th scope="col">${esc(L.rentRenter)}</th><th scope="col">${esc(L.rentExpected)}</th>
+      <th scope="col">${esc(L.rentBilled)}</th><th scope="col">${esc(L.campusDiff)}</th></tr></thead>
+    <tbody>${[...by.entries()].sort((a, b) => b[1].got - a[1].got).map(([name, x]) => `<tr>
+      <th scope="row">${esc(name)}${x.notes.size ? `<small>${esc([...x.notes].join("; "))}</small>` : ""}</th>
+      <td data-k="${esc(L.rentExpected)}">${x.unknown ? "—" : esc(money(x.exp))}</td><td data-k="${esc(L.rentBilled)}">${esc(money(x.got))}</td>
+      <td data-k="${esc(L.campusDiff)}">${x.unknown ? "" : diffText(x.got - x.exp)}</td></tr>`).join("")}</tbody></table>
+    <p class="bg-c-later">${esc(L.rentNote)}</p></div>`;
+}
+
 function campusIncome(rows, d) {
   if (!rows.length) return "";
-  const through = dateOf(d.load.through_date);
-  const monthEnded = new Date(through.getFullYear(), through.getMonth(), through.getDate() + 1).getDate() === 1;
-  const full = monthsIn(d.load) - (monthEnded ? 0 : 1);
+  // Closed months only (booksClosedThrough). "This month so far" shows only
+  // when the closed date falls mid-month, never for a month whose books are
+  // still open after a closed month-end.
+  const full = closedMonths(d.load);
+  const closedOn = dateOf(closedDate(d.load));
+  const monthEnded = new Date(closedOn.getFullYear(), closedOn.getMonth(), closedOn.getDate() + 1).getDate() === 1 || full >= 12;
   const months = monthsList(d.load);
   const recvLabel = full ? L.campusReceived(MON.format(months[full - 1].date)) : L.campusNoFull;
   // Each row's numbers: received and plan through the last full month, the
@@ -358,10 +442,6 @@ function campusIncome(rows, d) {
     const at = (n) => `${Math.max(0, Math.min(100, (n / scale) * 100)).toFixed(1)}%`;
     return `<span class="bg-mini bg-mini-in" role="img" aria-label="${esc(L.campusBarLabel(money(f.got), money(f.plan), money(f.annual)))}">
         <i style="width:${at(f.got)}"></i>${f.annual > 0 ? `<u style="left:${at(f.plan)}"></u>` : ""}</span>`;
-  };
-  const diffText = (n) => {
-    const cls = Math.round(n) === 0 ? "" : n > 0 ? "is-ahead" : "is-behind";
-    return `<span class="bg-diff ${cls}">${n > 0 ? "+" : n < 0 ? "−" : ""}${esc(money(Math.abs(n)))}</span>`;
   };
   const nums = (f) => `
       <span class="bg-num" data-k="${esc(recvLabel)}">${esc(money(f.got))}</span>
@@ -384,6 +464,8 @@ function campusIncome(rows, d) {
       }).join("")}</tbody></table>
       ${full < 12 ? `<p class="bg-c-later">${esc(full ? L.campusLater(mLong.format(months[full].date)) : L.campusNoneClosed)}</p>` : ""}</div>`;
 
+  const renters = (loc) => renterTable(loc, d);
+
   const accounts = [...new Map(rows.map((r) => [r.account_code, r.account_name])).entries()];
   return `<section class="dcard"><div class="dcard-h"><h2>${esc(L.campusHeading)}</h2></div>
     <div class="bg-c-cols" aria-hidden="true"><span></span><span>${esc(recvLabel)}</span><span>${esc(L.campusPlanned)}</span>
@@ -396,10 +478,15 @@ function campusIncome(rows, d) {
         <summary class="bg-c-row">
           <span class="bg-c-name"><b>${esc(name)}</b>${bar(f)}${soFar(f)}</span>${nums(f)}
         </summary>
-        ${new Set(list.map((r) => r.location_code)).size === 1 ? monthTable(list) : `<div class="bg-c-sub">${list.map((r) => {
+        ${new Set(list.map((r) => r.location_code)).size === 1
+          ? monthTable(list) + (code === "4500" ? renters(list[0].location_code) : "")
+          : `<div class="bg-c-sub">${list.map((r) => {
           const c = figures([r]);
-          return `<div class="bg-c-row">
-            <span class="bg-c-name"><b>${esc(r.location_name)}</b>${bar(c)}${soFar(c)}</span>${nums(c)}
+          const rent = code === "4500" ? renters(r.location_code) : "";
+          const row = `<span class="bg-c-name"><b>${esc(r.location_name)}</b>${bar(c)}${soFar(c)}</span>${nums(c)}`;
+          return rent
+            ? `<details class="bg-c-loc"><summary class="bg-c-row">${row}</summary>${r.note ? `<p class="bg-note">${esc(r.note)}</p>` : ""}${rent}</details>`
+            : `<div class="bg-c-row">${row}
             ${r.note ? `<p class="bg-note">${esc(r.note)}</p>` : ""}
           </div>`;
         }).join("")}</div>`}
@@ -531,11 +618,152 @@ function detail(budget, d, period, multi) {
     </section>` : ""}`;
 }
 
-function overview(allBudgets, access, d, email, campus, churchWide = false, admin = false) {
+/* ---------- Ryan and Chris: every dollar (Dec 3, option A) ---------- */
+// Three numbers (money in, money out, left over), the biggest gaps from plan,
+// then In and Out lists that open on tap. Capital and debt sits below and is
+// not in "left over". Everything compares closed months only. Payroll,
+// buildings and capital come from budget_fixed_costs, which the database
+// shows to Ryan and Chris only. Area vs Central is by location_code (90).
+// The unit is picked after rounding, so 999,700 reads $1.00M, not $1000K.
+const KFMT = (n) => {
+  const a = Math.abs(n);
+  const v = Math.round(a) < 1e3 ? `${Math.round(a)}`
+    : Number((a / 1e3).toFixed(1)) < 10 ? `${(a / 1e3).toFixed(1)}K`
+    : Math.round(a / 1e3) < 1e3 ? `${Math.round(a / 1e3)}K`
+    : `${(a / 1e6).toFixed(2)}M`;
+  return `${n < 0 ? "−" : ""}$${v}`;
+};
+function scoreboard(allBudgets, campusAll, d) {
+  const S = L.score;
+  // Closed months only, for every figure (Finance, Dec 7): actuals, plan and
+  // transactions all stop at the books-closed date (booksClosedThrough), even
+  // when the load has later spending. `full` is the count of closed months
+  // (Sep = 1); `last` is the last closed month's key, like "2026-10".
+  const full = closedMonths(d.load);
+  const closed = closedDate(d.load);
+  const last = full ? monthsList(d.load)[full - 1].key : "";
+  const inClosed = (t) => t.txn_date <= closed && t.txn_date.slice(0, 7) <= last;
+  const planClosed = (l) => plannedFor(l, { from: 0, to: full - 1 });
+  const upTo = (arr, k) => arr.slice(0, k).reduce((t, v) => t + Number(v), 0);
+  // a = actual, p = plan so far, y = year's plan, notes = Finance's notes on
+  // payroll, building and other-income rows (from the database).
+  const fig = (a, p, y, notes = []) => ({ a, p, y, notes });
+  const addF = (list) => fig(sum(list, (f) => f.a), sum(list, (f) => f.p), sum(list, (f) => f.y),
+    [...new Set(list.flatMap((f) => f.notes ?? []))]);
+  const placeName = new Map(allBudgets.map((b) => [b.location_code, b.location_name]));
+  campusAll.forEach((r) => placeName.set(r.location_code, r.location_name));
+  const byPlace = (m) => [...m.entries()].sort((x, y) => x[0].localeCompare(y[0]))
+    .map(([code, f]) => ({ name: placeName.get(code) ?? code, code, ...f }));
+  const group = (list, keyOf, figOf) => {
+    const m = new Map();
+    for (const x of list) { const k = keyOf(x); m.set(k, addF([m.get(k) ?? fig(0, 0, 0), figOf(x)])); }
+    return m;
+  };
+
+  // Money in: giving and rent from Campus_Income (closed months), program
+  // income from the budgets' own income lines.
+  const campusLines = (acct) => byPlace(group(campusAll.filter((r) => r.account_code === acct), (r) => r.location_code,
+    (r) => fig(upTo(r.received, full), upTo(r.monthly, full), Number(r.annual))));
+  const budgetIncome = (b) => {
+    const lines = d.lines.filter((l) => l.budget_id === b.budget_id && l.account_type === "Income");
+    // Skip gifts already inside Campus_Income (Finance, Dec 3), or they count twice.
+    const got = sum(d.txns.filter((t) => t.budget_id === b.budget_id && t.kind === "income" && !t.counted_in_campus_income && inClosed(t)), (t) => t.amount);
+    return fig(got, sum(lines, planClosed), sum(lines, (l) => l.annual));
+  };
+  const spendOf = (b) => {
+    const lines = d.lines.filter((l) => l.budget_id === b.budget_id && l.account_type === "Expense");
+    const spent = sum(d.txns.filter((t) => t.budget_id === b.budget_id && t.kind === "expense" && inClosed(t)), (t) => t.amount);
+    return fig(spent, sum(lines, planClosed), sum(lines, (l) => l.annual));
+  };
+  const fixed = (k) => (d.fixed ?? []).filter((r) => r.bucket === k);
+  const fixedFig = (r) => fig(upTo(r.actual, full), upTo(r.monthly, full), Number(r.annual), r.note ? [r.note] : []);
+  const nonZero = (list) => list.filter((x) => Math.round(x.a) || Math.round(x.y));
+
+  const area = allBudgets.filter((b) => b.location_code !== "90");
+  const central = allBudgets.filter((b) => b.location_code === "90");
+  const areaOut = group(area, (b) => b.location_code, spendOf);
+  for (const r of fixed("area_operating")) areaOut.set(r.location_code, addF([areaOut.get(r.location_code) ?? fig(0, 0, 0), fixedFig(r)]));
+  const centralOut = [...central.map((b) => ({ name: b.budget_name.replace(/^Central Services\s+/, ""), ...spendOf(b) })),
+    ...fixed("central_operating").map((r) => ({ name: `${S.notInBudget} · ${r.category}`, ...fixedFig(r) }))]
+    .sort((x, y) => y.a - x.a);
+  const byCategory = (rows) => [...group(rows, (r) => r.category, fixedFig).entries()]
+    .map(([name, f]) => ({ name, ...f })).sort((x, y) => y.a - x.a);
+
+  const mk = (name, kids, inc, more) => ({ name, inc, more, kids: nonZero(kids), ...addF(kids) });
+  const IN = [
+    mk(S.giving, campusLines("4000"), true),
+    // Rental income opens to each place's renters (Dec 7), the same table
+    // area pastors see in their campus income card.
+    mk(S.rental, campusLines("4500"), true, (k) => renterTable(k.code, d)),
+    mk(S.ministryIncome, byPlace(group(allBudgets, (b) => b.location_code, budgetIncome)), true),
+    mk(S.otherIncome, (d.other ?? []).map((r) => ({ name: r.account_name, ...fixedFig(r) })).sort((x, y) => y.a - x.a), true),
+  ].filter((x) => x.a || x.y);
+  const OUT = [
+    mk(S.area, byPlace(areaOut), false),
+    mk(S.central, centralOut, false),
+    mk(S.payroll, [{ name: S.payrollOne, ...addF(fixed("payroll").map(fixedFig)) }], false),
+    mk(S.occupancy, byCategory(fixed("occupancy")), false),
+  ];
+  const cap = byCategory(fixed("capital_debt"));
+  const tIn = addF(IN), tOut = addF(OUT), left = fig(tIn.a - tOut.a, tIn.p - tOut.p, tIn.y - tOut.y);
+  const capA = sum(cap, (c) => c.a);
+
+  const vs = (f, inc) => {
+    const diff = f.a - f.p;
+    if (!f.p && !f.y) return `<span class="sb-muted">${esc(S.notBudgeted)}</span>`;
+    if (Math.abs(diff) < 1000) return `<span class="sb-muted">${esc(S.onPlan)}</span>`;
+    const good = inc ? diff > 0 : diff < 0;
+    return `<span class="${good ? "sb-good" : "sb-bad"}">${esc(S.diff(KFMT(Math.abs(diff)), diff > 0, inc))}</span>`;
+  };
+  const amt = (v) => `<span class="sb-n" title="${esc(money(v))}">${esc(KFMT(v))}</span>`;
+  const bar = (f, inc) => {
+    const scale = Math.max(f.y, f.a, 1);
+    const at = (v) => `${Math.max(0, Math.min(100, (v / scale) * 100)).toFixed(1)}%`;
+    return `<span class="bg-mini${inc ? " bg-mini-in" : ""}" aria-hidden="true"><i class="${!inc && f.a > f.y ? "is-over" : ""}" style="width:${at(f.a)}"></i>${f.y ? `<u style="left:${at(f.p)}"></u>` : ""}</span>`;
+  };
+  // Finance's notes ("one-time gain on sale") sit small under the line.
+  const notesOf = (k) => k.notes?.length ? `<small class="sb-kid-note">${esc(k.notes.join("; "))}</small>` : "";
+  const kid = (k, x) => {
+    const left = `<span>${esc(k.name)}${notesOf(k)}</span>`;
+    const right = `<span>${amt(k.a)} · ${vs(k, x.inc)}</span>`;
+    const more = x.more && k.code ? x.more(k) : "";
+    return more ? `<li class="sb-kid-more"><details><summary>${left}${right}</summary>${more}</details></li>` : `<li>${left}${right}</li>`;
+  };
+  const row = (x) => `<details class="sb-row">
+      <summary><span class="sb-name">${esc(x.name)}</span>${amt(x.a)}${bar(x, x.inc)}
+        <span class="sb-sub"><span>${esc(S.planSoFar(KFMT(x.p), KFMT(x.y)))}</span>${vs(x, x.inc)}</span></summary>
+      <ul>${x.kids.map((k) => kid(k, x)).join("")}</ul>
+    </details>`;
+  const tile = (k, f, inc, cls = "") => `<div class="sb-tile ${cls}"><span class="sb-k">${esc(k)}</span>
+      <b title="${esc(money(f.a))}">${esc(KFMT(f.a))}</b><span class="sb-p">${esc(S.plan(KFMT(f.p)))} · ${vs(f, inc)}</span></div>`;
+  const looks = [...IN, ...OUT].filter((x) => x.p && Math.abs(x.a - x.p) >= 1000)
+    .sort((x, y) => Math.abs(y.a - y.p) - Math.abs(x.a - x.p)).slice(0, 3);
+
+  return `<section class="sb" aria-label="${esc(S.heading)}">
+    <div class="sb-tiles">${tile(S.moneyIn, tIn, true)}${tile(S.moneyOut, tOut, false)}${tile(S.leftOver, left, true, "sb-net")}</div>
+    ${looks.length ? `<div class="sb-look"><span>${esc(S.worthALook)}</span>${looks.map((x) =>
+      `<span><b>${esc(x.name)}</b> ${esc(S.diff(KFMT(Math.abs(x.a - x.p)), x.a > x.p, x.inc))}</span>`).join("")}</div>` : ""}
+    <div class="sb-two">
+      <section class="dcard sb-list"><h2><span>${esc(S.in)}</span>${amt(tIn.a)}</h2>${IN.map(row).join("")}</section>
+      <section class="dcard sb-list"><h2><span>${esc(S.out)}</span>${amt(tOut.a)}</h2>${OUT.map(row).join("")}</section>
+    </div>
+    ${cap.length ? `<details class="dcard sb-cap"><summary><span class="sb-cap-h"><b>${esc(S.capital)}</b> <span class="sb-muted">${esc(S.capitalWhat)}</span></span>
+        <span class="sb-cap-a">${amt(capA)} ${esc(S.outWord)}</span>
+        <span class="sb-after">${esc(S.after)} <b class="${left.a - capA < 0 ? "sb-bad" : "sb-good"}" title="${esc(money(left.a - capA))}">${esc(KFMT(left.a - capA))}</b></span></summary>
+      <ul>${cap.map((k) => `<li><span>${esc(k.name)}${notesOf(k)}</span><span>${amt(k.a)}${k.y ? ` · ${vs(k, false)}` : ""}</span></li>`).join("")}</ul>
+      <p class="sb-note">${esc(S.capitalNote)}</p></details>` : ""}
+    <p class="sb-note">${esc(S.note)}</p>
+  </section>`;
+}
+
+function overview(allBudgets, access, d, email, campus, churchWide = false, admin = false, viewing = false) {
   // Central Services and Online (visibility ryan_chris) never count with the
   // campus ministries; they get their own group below (Finance, Nov 17).
-  const restricted = allBudgets.filter((b) => b.visibility === "ryan_chris");
-  const budgets = allBudgets.filter((b) => b.visibility !== "ryan_chris");
+  // Someone given one of these by name (Dennis, IT: Dec 2) sees it as a normal
+  // budget of their own, without the "only you and Chris" group.
+  const apartView = churchWide || admin;
+  const restricted = apartView ? allBudgets.filter((b) => b.visibility === "ryan_chris") : [];
+  const budgets = apartView ? allBudgets.filter((b) => b.visibility !== "ryan_chris") : allBudgets;
   const restrictedCodes = new Set(restricted.map((b) => b.location_code).filter((c) => !budgets.some((b) => b.location_code === c)));
   // Finance's rule: one supervisor row earns a roll-up, and it then adds every
   // budget they own or supervise. Viewer rows show in the list but never count.
@@ -546,6 +774,7 @@ function overview(allBudgets, access, d, email, campus, churchWide = false, admi
   const locations = [...new Map(budgets.map((b) => [b.location_code, b.location_name])).entries()]
     .sort((a, b) => a[0].localeCompare(b[0]));
   churchWide ||= admin;
+  const campusAll = campus;
   const otherCampus = campus.filter((c) => restrictedCodes.has(c.location_code));
   campus = campus.filter((c) => !restrictedCodes.has(c.location_code));
   // Church-wide leaders always get the All Cornerstone layout, even while only
@@ -572,26 +801,15 @@ function overview(allBudgets, access, d, email, campus, churchWide = false, admi
         ${includes ? `<small class="bg-big-inc">${esc(includes)}</small>` : ""}
       </div>`;
   };
-  // Ryan and Chris (Dec 1): "Spent so far" covers everything they see, split
-  // into four buckets under the big bar. Area operating = the campus cards
-  // below; Central operating = Central Services and Online. Payroll and
-  // occupancy aren't in Finance's export yet, so they say so.
-  const pRest = progressFor(restricted.map((b) => b.budget_id), d);
-  const pSum = { spent: pAll.spent + pRest.spent, planned: pAll.planned + pRest.planned, budget: pAll.budget + pRest.budget, label: pAll.label };
-  const bucket = (name, p) => p && p.budget > 0
-    ? labeledBar(name, p.spent, p.planned, p.budget, spendLine(p), true)
-    : `<div class="bg-lbar"><span class="bg-lbar-k">${esc(name)}</span><small class="bg-lbar-none">${esc(L.bucketNotLoaded)}</small></div>`;
-  const buckets = `<div class="bg-buckets">
-      ${bucket(L.buckets.area, pAll)}
-      ${bucket(L.buckets.central, pRest)}
-      ${L.bucketsPending ? bucket(L.buckets.payroll, null) + bucket(L.buckets.occupancy, null) : ""}
-    </div>`;
-  const top = many && counted.length ? `<section class="dcard bg-summary"><div class="dcard-h"><h2>${esc(L.allCornerstone)}</h2></div>
+  // Ryan and Chris: the "every dollar" scoreboard, once Finance's payroll and
+  // building rows are loaded (only they can read them).
+  // Never while viewing as someone: those rows are the admin's own, not theirs.
+  const score = churchWide && !viewing && (d.fixed ?? []).length > 0;
+  const top = score ? scoreboard(allBudgets, campusAll, d)
+    : many && counted.length ? `<section class="dcard bg-summary"><div class="dcard-h"><h2>${esc(L.allCornerstone)}</h2></div>
       <div class="bg-bigs">
         ${campus.length ? big(L.giving, give.got, give.plan, give.annual, true, L.bigGiveNote(give.label, money(give.annual)), "", give.tick) : ""}
-        ${churchWide
-          ? `<div>${big(L.spending, pSum.spent, pSum.planned, pSum.budget, false, L.bigSpendNote(pSum.label, money(pSum.budget)), "", pSum.label)}${buckets}</div>`
-          : big(L.spending, pAll.spent, pAll.planned, pAll.budget, false, L.bigSpendNote(pAll.label, money(pAll.budget)), L.spendIncludes, pAll.label)}
+        ${big(L.spending, pAll.spent, pAll.planned, pAll.budget, false, L.bigSpendNote(pAll.label, money(pAll.budget)), L.spendIncludes, pAll.label)}
       </div></section>`
     : counted.length ? `<section class="dcard bg-summary"><div class="dcard-h"><h2>${esc(many ? L.allCampuses : L.myMinistries)}</h2></div>
       <div class="bg-stats">
@@ -636,14 +854,14 @@ function overview(allBudgets, access, d, email, campus, churchWide = false, admi
   const rp = progressFor(restricted.map((b) => b.budget_id), d);
   const apart = restricted.length ? `<h2 class="bg-group-h">${esc(L.ryanChrisHeading)}</h2>
     <p class="bg-hint bg-group-sub">${esc(L.ryanChrisNote)}</p>
-    <section class="dcard bg-summary"><div class="bg-bigs">
+    ${score ? "" : `<section class="dcard bg-summary"><div class="bg-bigs">
       ${big(L.spending, rp.spent, rp.planned, rp.budget, false, L.bigSpendNote(rp.label, money(rp.budget)), L.spendIncludes, rp.label)}
-    </div></section>
+    </div></section>`}
     ${restrictedPlaces.map(([code, name]) => campCard(code, name, restricted, otherCampus)).join("")}` : "";
 
-  return `${head(L.throughAll(LONG.format(dateOf(d.load.through_date))))}
-    ${howCurrent()}
-    ${many ? "" : campusIncome(campus, d)}${top}${camps}${apart}`;
+  return `${head(score ? L.score.through(LONG.format(dateOf(closedDate(d.load)))) : L.throughAll(LONG.format(dateOf(d.load.through_date))))}
+    ${score ? "" : howCurrent()}
+    ${many ? "" : campusIncome(campus, d)}${top}${score ? `<h2 class="bg-group-h">${esc(L.score.drill)}</h2>` : ""}${camps}${apart}`;
   // Church-wide (many campuses): no Campus income card, since each campus card
   // carries its own giving bar. One campus: the earlier layout, unchanged.
 }
@@ -706,7 +924,7 @@ export async function mountBudget(el, { sub, signedInEmail, viewingAsEmail, pers
     .map((a) => d.budgets.find((b) => b.budget_id === a.budget_id)?.location_code));
   const campus = view ? d.campus.filter((c) => supervised.has(c.location_code)) : d.campus;
   const picked = budgets.find((b) => b.budget_id === sub) ?? (budgets.length === 1 && !supervised.size ? budgets[0] : null);
-  if (!picked) { el.innerHTML = overview(budgets, d.access, d, email, campus, /lead pastor|executive pastor/i.test(person?.title ?? ""), isAdmin && !view); return; }
+  if (!picked) { el.innerHTML = overview(budgets, d.access, d, email, campus, /lead pastor|executive pastor/i.test(person?.title ?? ""), isAdmin && !view, !!view); return; }
 
   const draw = () => {
     const last = Math.min(monthsIn(d.load), 12) - 1;

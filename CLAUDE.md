@@ -15,4 +15,4 @@ short version, which is not optional:
 - When unsure whether something is public, treat it as private and ask Ryan.
 
 Other conventions: `docs/conventions.md`. Architecture: `docs/architecture.md`.
-Leave file changes uncommitted for Ryan to review and push.
+Sheldon copies changes over from cf-internal-tools-preview and pushes here only after Ryan says "ship it".

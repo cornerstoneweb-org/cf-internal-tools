@@ -193,6 +193,11 @@ export const CONFIG = {
           "October's books are closed and reconciled. November will show up here once its close is finished.",
         ],
       },
+      // Last day of the last closed month. Ryan updates it each month along
+      // with howCurrent above. Budget numbers never count past this date, even
+      // when the load has later spending. Later this should come from the
+      // Finance export (books_closed_through on the About sheet).
+      booksClosedThrough: "2026-10-31",
       loading: "Loading your budget…",
       noneTitle: "You don't have a budget assigned",
       noneBody: "If you think this is a mistake, talk to your supervisor or Ryan.",
@@ -222,6 +227,11 @@ export const CONFIG = {
       campusLater: (m) => `${m} onward shows here as each month closes.`,
       campusNoneClosed: "Months show here as each one closes.",
       campusYear: "Year's plan",
+      rentHeading: (m) => `By renter, ${m}`,
+      rentRenter: "Renter",
+      rentExpected: "Expected",
+      rentBilled: "Billed",
+      rentNote: "Billed is what was invoiced that month, not cash in the bank. A renter can be billed and still owe it; the note says so.",
       campusDiff: "Difference",
       campusBarLabel: (g, p, y) => `${g} received, ${p} planned so far, ${y} planned for the year`,
       campusPartial: (m, a) => `${m} so far: ${a}`,
@@ -269,12 +279,27 @@ export const CONFIG = {
       bigSpendNote: (m, y) => `Spent through ${m}. ${y} budgeted for the year.`,
       // What "Spent so far" covers (Ryan, Nov 30: Chris asked in a meeting).
       spendIncludes: "Includes ministry spending only: programs and events, missions and benevolence, equipment, building upkeep, and admin costs. Payroll, rent, utilities and insurance aren't included.",
-      // The four "Spent so far" buckets on Ryan and Chris's view (Dec 1).
-      buckets: { area: "Area operating", central: "Central operating", payroll: "Payroll", occupancy: "Occupancy" },
-      bucketNotLoaded: "Not in Finance's budget export yet.",
-      // Show the Payroll and Occupancy rows before Finance's export has them
-      // (Ryan, Dec 1: off for now).
-      bucketsPending: false,
+      // Ryan and Chris's "every dollar" scoreboard (Dec 3, option A).
+      score: {
+        heading: "Every dollar",
+        through: (d) => `Every dollar, through ${d}`,
+        moneyIn: "Money in", moneyOut: "Money out", leftOver: "Left over",
+        plan: (p) => `plan ${p}`,
+        planSoFar: (p, y) => `plan so far ${p} · year ${y}`,
+        diff: (a, up, inc) => inc ? `${a} ${up ? "ahead" : "behind"}` : `${a} ${up ? "over" : "under"}`,
+        onPlan: "on plan",
+        notBudgeted: "not budgeted",
+        worthALook: "Worth a look:",
+        in: "In", out: "Out", outWord: "out",
+        giving: "Giving", rental: "Rental income", ministryIncome: "Ministry income", otherIncome: "Other income",
+        area: "Area operating", central: "Central operating", payroll: "Payroll", payrollOne: "All staff, one total",
+        occupancy: "Occupancy", notInBudget: "Not in a budget",
+        capital: "Capital and debt", capitalWhat: "· building projects, loan principal, equipment",
+        after: "Left over after capital and debt:",
+        capitalNote: "Real money out, but not operating spending, so it isn't in Left over. The Finance Committee packet lists the capital commitments.",
+        note: "Tap any line to open it. Money in matches the QuickBooks P&L for the closed months. Money out is every operating dollar; depreciation and lease amortization aren't money spent, so they're left out. Only you and Chris see this. Payroll is one total, never by person. Payroll is on a paycheck basis, so Left over won't match the P&L's net income exactly.",
+        drill: "Campuses and budgets",
+      },
       giving: "Giving",
       campBudgets: (n) => `${n} ${n === 1 ? "budget" : "budgets"} · tap to see them`,
       rollSpend: (s, p, b) => `${s} spent · ${p} planned so far · ${b} for the year`,
