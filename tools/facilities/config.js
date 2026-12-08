@@ -10,10 +10,10 @@ export const CONFIG = {
   name: "Facilities Requests",
   owner: "Joe",
 
-  // true: demo data everywhere. "preview": demo data on the preview site
-  // only (or with ?demo in the address); real Supabase data on live and
-  // localhost (Ryan, 2026-11-30).
-  demo: "preview",
+  // true: demo data everywhere. false: real Supabase data on live, the
+  // preview site and localhost; ?demo in the address still shows demo data
+  // (Ryan, 2026-12-07: preview is a true preview of live).
+  demo: false,
   demoHomeCampus: "livermore",  // mockup stand-in for the signed-in person's campus
 
   // Feature switches. Approvals are built but off for v1 (tracking only).
@@ -177,6 +177,14 @@ export const CONFIG = {
     unassigned: "Not assigned yet",
     timeline: "History",
     msgHead: "Questions or updates?",
+    // Area requests (Ryan, Dec 2, same as IT): one request shown to everyone at a campus.
+    areaHead: "Area request",
+    areaEveryone: "Everyone",
+    areaAllShort: "All",   // the picker shows short codes: BW, LV, WC, All
+    areaPick: "Area request: show to everyone at",
+    areaHint: "Tick a campus and this request shows in the list of everyone there, like a power outage. Public notes show to them too.",
+    areaBannerStaff: "Facilities is working on this for everyone at your campus. No need to send your own request.",
+    areaBannerTeam: "Everyone there sees this request and its public notes in their list.",
     // Team notes on a request (Ryan, Nov 30): status for the task.
     noteHead: "Add a note",
     notePlaceholder: "What's happening with this one?",

@@ -7,24 +7,23 @@
 //   #/facilities/new          new request form
 //   #/facilities/r/1048       one request
 //
-// Two modes (Nov 30): real data from Supabase (live and localhost), or demo
-// data kept in this browser only (the preview site, or ?demo in the
+// Two modes (Nov 30): real data from Supabase (live, preview site and
+// localhost; Dec 7), or demo data kept in this browser only (?demo in the
 // address). The visibility rules below only decide what to draw; the lock is
 // RLS in the database (db/policies/facility_requests.sql). Real reads and
 // writes live in store.js.
 
 import { CONFIG } from "./config.js";
-import { CAMPUSES, PREVIEW_HOSTS } from "../../config/site.config.js";
+import { CAMPUSES } from "../../config/site.config.js";
 import { demoRequests } from "./demo-data.js";
 import * as store from "./store.js";
 import { changeText } from "./history.js";
 
 const DEMO = CONFIG.demo === true
-  || (CONFIG.demo === "preview" && PREVIEW_HOSTS.includes(location.hostname))
   || new URLSearchParams(location.search).has("demo");
 
 const L = CONFIG.labels;
-const STORE = "cf-facilities-demo-v3";   // v3: three campuses (Nov 30)
+const STORE = "cf-facilities-demo-v4";   // v4: an area request (Dec 2)
 const VIEWER = "cf-facilities-viewer";
 const BASE = "#/facilities";
 
@@ -52,6 +51,7 @@ const IC = {
   trash:  svg('<path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/>'),
   eye:    svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
   lock:   svg('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>'),
+  users:  svg('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c1-3.5 3.6-5.5 6.5-5.5s5.5 2 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.8c1.7.7 2.9 2.4 3.5 5.2"/>'),
 };
 
 /* ================= state ================= */
@@ -122,6 +122,16 @@ const PRI_RANK = { urgent: 0, high: 1, normal: 2, low: 3 };
 const isArchived = (r) => Boolean(r.archivedAt);
 const isOpen = (r) => r.status !== "done" && !isArchived(r);
 const isDone = (r) => r.status === "done" && !isArchived(r);
+// Area requests (Ryan, Dec 2, same as IT): the team ticks one or more
+// campuses (or All) on a request, like "Power is out", and it shows in the
+// list of everyone at that campus as if they had sent it. Read-only for them.
+const areasOf = (r) => r.areas ?? [];
+const isArea = (r) => areasOf(r).length > 0;
+const inMyArea = (r) => isArea(r) && r.requester.id !== "me"
+  && (areasOf(r).includes("all") || (homeCampus() != null && areasOf(r).includes(homeCampus())));
+const myList = (r) => r.requester.id === "me" || inMyArea(r);
+const areaText = (r) => areasOf(r).includes("all") ? L.areaEveryone
+  : areasOf(r).map(campusName).join(" + ");
 // Who can be assigned work: the demo's made-up team, or the real facilities
 // team from the database plus "Vendor".
 const team = () => DEMO ? CONFIG.team
@@ -173,7 +183,7 @@ const DATE = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", 
 const DAY_ONLY = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
 
 function visible(r) {
-  return seesAll() || r.requester.id === "me";
+  return seesAll() || myList(r);
 }
 // The person who sent it can edit while it's open; the team and admin, always.
 const canEdit = (r) => (r.requester.id === "me" && isOpen(r)) || isTeam() || isRyan();
@@ -230,7 +240,7 @@ function demoBar() {
 }
 
 function tabsHTML(page) {
-  const mine = state.requests.filter((r) => r.requester.id === "me" && isOpen(r)).length;
+  const mine = state.requests.filter((r) => myList(r) && isOpen(r)).length;
   const open = state.requests.filter(isOpen).length;
   const tabs = [];
   if (seesAll()) tabs.push({ id: "queue", label: L.tabQueue, n: open });
@@ -254,11 +264,12 @@ function rowHTML(r) {
   const assignee = seesAll()
     ? `<span class="fx-assignee${r.assignee ? "" : " is-none"}">${esc(r.assignee ? assigneeName(r) : "Unassigned")}</span>` : "";
   const photo = r.photos?.length ? `<span class="fx-has-photo" title="Has photos">${IC.camera}</span>` : "";
-  return `<div class="fx-rowwrap" data-q="${esc([r.id, r.title, r.summary, r.details, r.location, campusName(r.campus), nameOf(r.requester.id, r), assigneeName(r)].join(" ").toLowerCase())}">
+  const area = isArea(r) ? `<span class="fx-area-k">${IC.users}${esc(L.areaHead)} · ${esc(areaText(r))}</span>` : "";
+  return `<div class="fx-rowwrap${isArea(r) ? " is-area" : ""}" data-q="${esc([r.id, r.title, r.summary, r.details, r.location, campusName(r.campus), nameOf(r.requester.id, r), assigneeName(r)].join(" ").toLowerCase())}">
     <a class="fx-row" href="${BASE}/r/${r.id}">
       <span class="fx-dot fx-pri-${esc(r.priority)}" title="${esc(priOf(r.priority).label)}"></span>
       <span class="fx-type" title="${esc(typeOf(r.type).label)}">${IC[typeOf(r.type).icon]}</span>
-      <span class="fx-row-main">
+      <span class="fx-row-main">${area}
         <span class="fx-row-top"><span class="fx-id">#${r.id}</span><b>${esc(r.title)}</b>${photo}</span>
         <span class="fx-row-sub">${esc(campusName(r.campus))} · ${esc(r.location)}${who} · ${esc(isArchived(r) ? L.archivedOn(DAY.format(new Date(r.archivedAt))) : isOpen(r) ? ago(r.createdAt) : L.doneOn(DAY.format(new Date(doneAt(r)))))}</span>
       </span>
@@ -292,7 +303,7 @@ function selectFilters(keys, statusOpts) {
 }
 
 function mineView() {
-  const mine = state.requests.filter((r) => r.requester.id === "me");
+  const mine = state.requests.filter(myList);
   if (!mine.length) {
     return `${headHTML("mine")}
       <div class="empty fx-empty">${esc(L.mineEmpty)}<br><a class="btn fx-empty-btn" href="${BASE}/new">${esc(L.newRequest)}</a></div>`;
@@ -756,6 +767,10 @@ function managePanel(r) {
         <input class="fx-input" data-act="vendor" value="${esc(r.vendor ?? "")}" placeholder="Who's doing the work"></label>
       <label class="fx-field"><span class="fx-label">${esc(L.priority)}</span>
         <select class="fx-select" data-act="priority">${pri}</select></label>
+      ${r.type === "keys" ? "" : `<span class="fx-label">${esc(L.areaPick)}</span>
+      <div class="fx-area-pick" role="group" aria-label="${esc(L.areaPick)}">${[...campuses(), { id: "all", code: L.areaAllShort, name: L.areaEveryone }].map((c) =>
+        `<button type="button" class="fx-chip${areasOf(r).includes(c.id) ? " is-on" : ""}" data-act="area" data-val="${esc(c.id)}" aria-pressed="${areasOf(r).includes(c.id)}" title="${esc(c.name)}" aria-label="${esc(c.name)}">${esc(c.code || c.name)}</button>`).join("")}</div>
+      <p class="fx-area-hint">${esc(L.areaHint)}</p>`}
       <div class="fx-notebox">
         <span class="fx-label">${esc(L.noteHead)}</span>
         <textarea class="fx-input" id="fx-note" rows="3" maxlength="2000" placeholder="${esc(L.notePlaceholder)}"></textarea>
@@ -813,6 +828,7 @@ function detailView(id) {
         <div class="fx-dtitle-row"><h1 class="fx-dtitle">${esc(r.title)}</h1><span class="fx-dtitle-acts">${editLink(r)}${archiveButton(r)}</span></div>
         ${isArchived(r) ? `<p class="fx-banner fx-archived-banner">${IC.archive}<span>${esc(L.archivedBanner(DAY.format(new Date(r.archivedAt)), r.archivedBy || ""))}</span></p>` : ""}
         ${approvalBanner(r)}
+        ${isArea(r) ? `<p class="fx-banner fx-area-banner">${IC.users}<span><b>${esc(L.areaHead)} · ${esc(areaText(r))}.</b> ${esc(seesAll() ? L.areaBannerTeam : L.areaBannerStaff)}</span></p>` : ""}
         <dl class="fx-facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
         ${r.summary ? `<p class="fx-summary">${esc(r.summary)}</p>` : ""}
         ${r.details ? `<p class="fx-details">${esc(r.details)}</p>` : ""}
@@ -981,6 +997,18 @@ function wire() {
                           mineStatus: "open", mineCampus: "all", minePriority: "all" };
         save(); ctx.toast("Demo data reset."); go(BASE);
         break;
+      case "area": {
+        const v = t.dataset.val;
+        const had = areasOf(r);
+        let next = had.includes(v) ? had.filter((x) => x !== v)
+          : v === "all" ? ["all"] : [...had.filter((x) => x !== "all"), v];
+        next = campuses().map((c) => c.id).concat("all").filter((x) => next.includes(x));
+        if (!DEMO) { saveReal(r, { area_campuses: next.length ? next : null }); break; }
+        r.areas = next;
+        log(r, changeText("areas", had, next));
+        save(); render();
+        break;
+      }
       case "status":
         if (!DEMO) { saveReal(r, { status: t.dataset.val }); break; }
         setStatus(r, t.dataset.val); save(); render();
