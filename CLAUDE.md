@@ -16,3 +16,12 @@ short version, which is not optional:
 
 Other conventions: `docs/conventions.md`. Architecture: `docs/architecture.md`.
 Sheldon copies changes over from cf-internal-tools-preview and pushes here only after Ryan says "ship it".
+
+## Work only: nothing from Ryan's personal life (Ryan's rule, 2026-12-08)
+This is a Cornerstone Fellowship work repo. Nothing from Ryan's personal life goes in it: no family
+members' names, kids' school or grades, health, home address, personal email or phone, personal
+photos, household money, or personal projects and their names. That covers code, content, test data,
+placeholders, comments, commit messages, pull requests, database rows and screenshots. Use neutral
+placeholders ("Sample Staff"). Commit only as the church identity (`cfrbicker`, CF email). If you find
+anything personal here, don't copy it anywhere; flag it to Ryan (or Sheldon). Staff and member data
+follow the privacy rules in this file, which are separate from this one.
